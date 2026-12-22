@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dino Run</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #e8f0f8;
+    font-family: 'Courier New', monospace;
+  }
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+(function() {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // === Размеры ===
+  let W, H, GROUND_Y;
+  const SCALE = 3;              // размер одного «пикселя» спрайта
+
+  // === Цвета ===
+  const SKY_COLOR     = '#e8f0f8';
+  const GROUND_COLOR  = '#dcdcdc';
+  const DINO_COLOR    = '#4a8c3a';
+  const CACTUS_COLOR  = '#2e6b3a';
+  const BIRD_COLOR    = '#555555';
+  const TEXT_COLOR    = '#333333';
+
+  // === Спрайты (символ X = закрашенный пиксель) ===
+  const DINO_BODY = [
+    ".............XXXXX..",
+    "............XXXXXXX.",
+    "............XXX.XXXX",
+    "............XXXXXXX.",
+    "............XXXXXX..",
+    "............XXXX....",
+    "............XXXXXX..",
+    "X...........XXXXX...",
+    "XX.........XXXXXX...",
+    "XXX.......XXXXXX....",
+    "XXXX.....XXXXXXX....",
+    ".XXXXXXXXXXXXXX.....",
+    "..XXXXXXXXXXXX......",
+    "...XXXXXXXXXX.......",
+    "....XXXXXXXX........",
+    ".....XXXXXX........."
+  ];
+
+  const DINO_DUCK = [
+    "................XXXX",
+    "...............XXXXX",
+    "...............XX.XX",
+    "...............XXXXX",
+    "...............XXXX.",
+    "...............XXX..",
+    "XXXXXXXXXXXXXXXXXXX.",
+    ".XXXXXXXXXXXXXXXXX..",
+    "..XXXXXXXXXXXXXXX...",
+    "...XXXXXXXXXXXXX....",
+    ".....XX.XX..........",
+    ".....XX.XX.........."
+  ];
+
+  const CACTUS = [
+    "..XX....",
+    "..XX....",
+    "..XX..X.",
+    "..XX..X.",
+    "XXXX..X.",
+    "..XXXXX.",
+    "..XX....",
+    "..XX....",
+    "..XX....",
+    "..XX....",
+    "..XX....",
+    "..XX...."
+  ];
+
+  const BIRD_FRAMES = [
+    // крылья вверх
+    [
+      "..XX......XX..",
+      ".XXXX....XXXX.",
+      ".XXXXXXXXXXXX.",
+      "..XXXXXXXXXX..",
+      "...XXXXXXXX...",
+      ".....XXXX....."
+    ],
+    // крылья вниз
+    [
+      "..............",
+      "...XXXXXXXX...",
+      "..XXXXXXXXXX..",
+      ".XXXXXXXXXXXX.",
+      "...XXXXXXXX...",
+      ".....XXXX....."
+    ]
+  ];
+
+  const CLOUD_SPRITE = [
+    "..XXXX..",
+    ".XXXXXX.",
+    "XXXXXXXX"
+  ];
+
+  // === Состояние игры ===
+  let state = 'ready';          // 'ready' | 'playing' | 'gameover'
+  let score = 0;
+  let highScore = Number(localStorage.getItem('dinoHighScore') || 0);
+  let speed = 4;
+  let frame = 0;
+  let scrollX = 0;
+
+  const dino = {
+    x: 60,
+    feetY: 0,
+    vy: 0,
+    ducking: false,
+    onGround: true
+  };
+
+  const GRAVITY = 0.7;
+  const JUMP_FORCE = -13;
+
+  let obstacles = [];
+  let spawnTimer = 80;
+  let clouds = [];
+
+  const keys = {};
+
+  // === Ресайз ===
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+    GROUND_Y = H - 120;
+    if (dino.onGround || state !== 'playing') {
+      dino.feetY = GROUND_Y;
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // === Ввод ===
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+    }
+    keys[e.key] = true;
+    if (e.key === ' ' || e.code === 'Space') keys[' '] = true;
+
+    if (state !== 'playing' && (e.key === 'ArrowUp' || e.key === ' ' || e.code === 'Space')) {
+      startGame();
+    }
+  });
+
+  document.addEventListener('keyup', function(e) {
+    keys[e.key] = false;
+    if (e.key === ' ' || e.code === 'Space') keys[' '] = false;
+  });
+
+  canvas.addEventListener('click', function() {
+    if (state !== 'playing') startGame();
+  });
+
+  // === Управление игрой ===
+  function startGame() {
+    state = 'playing';
+    score = 0;
+    speed = 4;
+    frame = 0;
+    scrollX = 0;
+    obstacles = [];
+    spawnTimer = 80;
+    dino.feetY = GROUND_Y;
+    dino.vy = 0;
+    dino.ducking = false;
+    dino.onGround = true;
+    initClouds();
+  }
+
+  function initClouds() {
+    clouds = [];
+    for (let i = 0; i < 5; i++) {
+      clouds.push({
+        x: Math.random() * W,
+        y: 40 + Math.random() * (H * 0.35),
+        speed: 0.3 + Math.random() * 0.5,
+        scale: 4 + Math.floor(Math.random() * 3)
+      });
+    }
+  }
+
+  // === Обновление ===
+  function update() {
+    frame++;
+
+    if (state !== 'playing') {
+      updateClouds();
+      return;
+    }
+
+    // Прыжок
+    if ((keys['ArrowUp'] || keys[' ']) && dino.onGround) {
+      dino.vy = JUMP_FORCE;
+      dino.onGround = false;
+    }
+
+    // Приседание (только на земле)
+    dino.ducking = !!keys['ArrowDown'] && dino.onGround;
+
+    // Физика
+    if (!dino.onGround) {
+      dino.vy += GRAVITY;
+      dino.feetY += dino.vy;
+      if (dino.feetY >= GROUND_Y) {
+        dino.feetY = GROUND_Y;
+        dino.vy = 0;
+        dino.onGround = true;
+      }
+    } else {
+      dino.feetY = GROUND_Y;
+    }
+
+    // Очки и скорость (плавное ускорение)
+    score++;
+    speed = Math.min(9, 4 + score / 2500);
+    scrollX += speed;
+
+    if (Math.floor(score) > highScore) {
+      highScore = Math.floor(score);
+      localStorage.setItem('dinoHighScore', highScore);
+    }
+
+    // Спавн препятствий
+    spawnTimer--;
+    if (spawnTimer <= 0) {
+      spawnObstacle();
+      spawnTimer = Math.floor(75 + Math.random() * 45);
+    }
+
+    // Движение препятствий и столкновения
+    const hitbox = getDinoHitbox();
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      o.x -= speed;
+      if (o.x + o.w < -60) {
+        obstacles.splice(i, 1);
+        continue;
+      }
+      const oh = { x: o.x + 4, y: o.y + 4, w: o.w - 8, h: o.h - 8 };
+      if (rectsOverlap(hitbox, oh)) {
+        state = 'gameover';
+      }
+    }
+
+    updateClouds();
+  }
+
+  function updateClouds() {
+    for (const c of clouds) {
+      c.x -= c.speed;
+      if (c.x < -200) {
+        c.x = W + Math.random() * 300;
+        c.y = 40 + Math.random() * (H * 0.35);
+      }
+    }
+  }
+
+  function spawnObstacle() {
+    const isBird = Math.random() < 0.3;
+
+    if (isBird) {
+      const w = BIRD_FRAMES[0][0].length * SCALE;
+      const h = BIRD_FRAMES[0].length * SCALE;
+      // Нижний край птицы — на 45px выше земли
+      const y = GROUND_Y - 45 - h;
+      obstacles.push({ type: 'bird', x: W + 20, y: y, w: w, h: h });
+    } else {
+      const w = CACTUS[0].length * SCALE;
+      const h = CACTUS.length * SCALE;
+      const y = GROUND_Y - h;
+      obstacles.push({ type: 'cactus', x: W + 20, y: y, w: w, h: h });
+    }
+  }
+
+  function getDinoHitbox() {
+    if (dino.ducking) {
+      return {
+        x: dino.x + 3 * SCALE,
+        y: dino.feetY - 11 * SCALE,
+        w: 15 * SCALE,
+        h: 11 * SCALE
+      };
+    }
+    return {
+      x: dino.x + 4 * SCALE,
+      y: dino.feetY - 20 * SCALE,
+      w: 14 * SCALE,
+      h: 20 * SCALE
+    };
+  }
+
+  function rectsOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x &&
+           a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  // === Отрисовка ===
+  function draw() {
+    // Небо
+    ctx.fillStyle = SKY_COLOR;
+    ctx.fillRect(0, 0, W, H);
+
+    // Облака
+    drawClouds();
+
+    // Земля
+    ctx.fillStyle = GROUND_COLOR;
+    ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+
+    ctx.strokeStyle = TEXT_COLOR;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(W, GROUND_Y);
+    ctx.stroke();
+
+    drawGroundDetails();
+
+    // Препятствия
+    for (const o of obstacles) {
+      if (o.type === 'cactus') {
+        drawSprite(CACTUS, o.x, o.y, SCALE, CACTUS_COLOR);
+      } else {
+        const bf = Math.floor(frame / 8) % 2;
+        drawSprite(BIRD_FRAMES[bf], o.x, o.y, SCALE, BIRD_COLOR);
+      }
+    }
+
+    // Динозавр
+    drawDino();
+
+    // UI
+    drawUI();
+  }
+
+  function drawClouds() {
+    for (const c of clouds) {
+      drawSprite(CLOUD_SPRITE, c.x, c.y, c.scale, '#ffffff');
+    }
+  }
+
+  function drawGroundDetails() {
+    ctx.fillStyle = '#b5b5b5';
+    const offset = scrollX % 80;
+    for (let x = -80; x < W + 80; x += 80) {
+      ctx.fillRect(x - offset,        GROUND_Y + 20, 10, 4);
+      ctx.fillRect(x - offset + 40,   GROUND_Y + 45, 7, 3);
+      ctx.fillRect(x - offset + 20,   GROUND_Y + 70, 12, 4);
+    }
+  }
+
+  function drawDino() {
+    if (dino.ducking) {
+      drawSprite(DINO_DUCK, dino.x, dino.feetY - 12 * SCALE, SCALE, DINO_COLOR);
+    } else {
+      drawSprite(DINO_BODY, dino.x, dino.feetY - 21 * SCALE, SCALE, DINO_COLOR);
+      drawLegs();
+    }
+  }
+
+  function drawLegs() {
+    ctx.fillStyle = DINO_COLOR;
+    const topY = dino.feetY - 5 * SCALE;
+    const legW = 2 * SCALE;
+    const legX1 = dino.x + 5 * SCALE;
+    const legX2 = dino.x + 8 * SCALE;
+
+    if (!dino.onGround) {
+      // В воздухе — обе ноги вытянуты
+      ctx.fillRect(legX1, topY, legW, 5 * SCALE);
+      ctx.fillRect(legX2, topY, legW, 5 * SCALE);
+      return;
+    }
+
+    const legFrame = Math.floor(frame / 6) % 2;
+    if (legFrame === 0) {
+      ctx.fillRect(legX1, topY, legW, 5 * SCALE);
+      ctx.fillRect(legX2, topY, legW, 5 * SCALE);
+    } else {
+      ctx.fillRect(legX1, topY, legW, 3 * SCALE);
+      ctx.fillRect(legX2, topY, legW, 5 * SCALE);
+    }
+  }
+
+  function drawSprite(pixels, x, y, scale, color) {
+    ctx.fillStyle = color;
+    for (let r = 0; r < pixels.length; r++) {
+      const row = pixels[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c] === 'X') {
+          ctx.fillRect(x + c * scale, y + r * scale, scale, scale);
+        }
+      }
+    }
+  }
+
+  function drawUI() {
+    // Счёт
+    ctx.fillStyle = TEXT_COLOR;
+    ctx.font = 'bold 22px "Courier New", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('SCORE: ' + Math.floor(score), W - 30, 40);
+    ctx.fillText('HI: ' + highScore, W - 30, 70);
+    ctx.textAlign = 'left';
+
+    // Стартовый экран
+    if (state === 'ready') {
+      const bw = Math.min(520, W - 40);
+      const bh = 230;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.fillRect(W / 2 - bw / 2, H / 2 - bh / 2, bw, bh);
+
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 42px "Courier New", monospace';
+      ctx.fillText('DINO RUN', W / 2, H / 2 - 50);
+
+      ctx.font = '18px "Courier New", monospace';
+      ctx.fillText('↑ — прыжок', W / 2, H / 2 - 5);
+      ctx.fillText('↓ — пригнуться', W / 2, H / 2 + 25);
+
+      ctx.font = 'bold 20px "Courier New", monospace';
+      ctx.fillStyle = '#ffd700';
+      ctx.fillText('ПРОБЕЛ или клик — начать', W / 2, H / 2 + 70);
+      ctx.textAlign = 'left';
+    }
+
+    // Экран проигрыша
+    if (state === 'gameover') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 52px "Courier New", monospace';
+      ctx.fillText('GAME OVER', W / 2, H / 2 - 60);
+
+      ctx.font = '24px "Courier New", monospace';
+      ctx.fillText('Счёт: ' + Math.floor(score), W / 2, H / 2);
+
+      ctx.fillStyle = '#ffd700';
+      ctx.fillText('Рекорд: ' + highScore, W / 2, H / 2 + 40);
+
+      ctx.fillStyle = '#fff';
+      ctx.font = '20px "Courier New", monospace';
+      ctx.fillText('ПРОБЕЛ или клик — играть снова', W / 2, H / 2 + 110);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // === Главный цикл ===
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  initClouds();
+  dino.feetY = GROUND_Y;
+  loop();
+})();
+</script>
+</body>
+</html>
